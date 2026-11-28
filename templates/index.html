@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Intelligent Emergency Evacuation Simulator</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:Arial,sans-serif;background:#f1f5f9;color:#172033}
+header{background:#12345a;color:white;padding:20px 24px;text-align:center}
+header h1{margin:0 0 7px;font-size:25px}header p{margin:0;color:#dbeafe}
+main{max-width:1180px;margin:24px auto;padding:0 18px}
+.intro{text-align:center;margin:20px 0 24px}.intro h2{margin:0 0 8px}.intro p{color:#64748b;margin:0}
+.layout{display:grid;grid-template-columns:minmax(0,2fr) minmax(270px,1fr);gap:18px}
+.card{background:white;border-radius:14px;padding:20px;box-shadow:0 4px 16px #0f172a12}
+.card h2{font-size:20px;margin:0 0 16px}
+canvas{display:block;width:100%;height:auto;background:#e2e8f0;border:1px solid #cbd5e1;border-radius:8px;cursor:crosshair}
+.hint{font-size:13px;color:#64748b;margin:10px 0 0}
+label{display:block;margin:8px 0;font-weight:600}
+select,button{width:100%;padding:12px;border-radius:8px;font-size:15px;margin:6px 0;border:1px solid #cbd5e1}
+button{border:0;background:#2563eb;color:white;font-weight:600;cursor:pointer}
+button:hover{filter:brightness(.93)}button:disabled{opacity:.55;cursor:not-allowed}
+button.secondary{background:#64748b}button.danger{background:#dc2626}button.fire{background:#ea580c}
+.status{padding:10px;background:#eff6ff;border-radius:8px;margin-top:12px;font-size:14px;color:#1e40af}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-top:18px}
+.stat{background:white;border-radius:12px;padding:16px;text-align:center;box-shadow:0 3px 12px #0f172a0d}
+.stat strong{display:block;font-size:25px;color:#2563eb;margin-bottom:5px}.stat span{font-size:13px;color:#64748b}
+.legend{display:flex;gap:15px;flex-wrap:wrap;margin-top:14px;font-size:13px;color:#475569}
+.dot{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:5px;vertical-align:-1px}
+footer{text-align:center;color:#64748b;padding:24px;font-size:13px}
+@media(max-width:800px){.layout{grid-template-columns:1fr}.stats{grid-template-columns:repeat(2,1fr)}}
+.recommendation{margin:10px 0;padding:10px 12px;border-left:4px solid #22c55e;background:rgba(34,197,94,.10);border-radius:6px;line-height:1.5;}
+</style>
+</head>
+<body>
+<header>
+<h1>Intelligent Emergency Evacuation Simulator</h1>
+<p>AI-Based Building Emergency Management System</p>
+</header>
+<main>
+<section class="intro">
+<h2>Evacuation Dashboard</h2>
+<p>Choose a pathfinding algorithm, run the simulation and monitor evacuation progress.</p>
+</section>
+<section class="layout">
+<div class="card">
+<h2>Building Evacuation Map</h2>
+<canvas id="map" width="700" height="504"></canvas>
+<div class="legend">
+<span><i class="dot" style="background:#2563eb"></i>People</span>
+<span><i class="dot" style="background:#dc2626"></i>Fire</span>
+<span><i class="dot" style="background:#16a34a"></i>Exit</span>
+<span><i class="dot" style="background:#475569"></i>Wall</span>
+</div>
+<p class="hint">Turn on Add Fire, then click an empty floor cell on the map to place a hazard.</p>
+</div>
+<div class="card">
+<h2>Simulation Controls</h2>
+<p class="recommendation"><strong>Recommended: A* Search</strong> — it finds a shortest safe path efficiently by considering both distance travelled and estimated distance to an exit.</p>
+<label for="algorithm">Select AI Algorithm</label>
+<select id="algorithm">
+<option value="BFS">Breadth-First Search (BFS)</option>
+<option value="A*" selected>A* Search</option>
+<option value="Heuristic">Heuristic Search (Greedy Best-First)</option>
+</select>
+<button id="start">Start Simulation</button>
+<button id="pause" class="secondary">Pause Simulation</button>
+<button id="reset" class="danger">Reset Simulation</button>
+<button id="fire" class="fire">Add Fire: OFF</button>
+<div id="status" class="status">Loading simulation...</div>
+</div>
+</section>
+<section class="stats">
+<div class="stat"><strong id="total">15</strong><span>Total People</span></div>
+<div class="stat"><strong id="evacuated">0</strong><span>Evacuated</span></div>
+<div class="stat"><strong id="remaining">15</strong><span>Remaining</span></div>
+<div class="stat"><strong id="moves">0</strong><span>Simulation Steps</span></div>
+</section>
+</main>
+<footer>Python + Flask + Artificial Intelligence | BFS · A* · Heuristic Search</footer>
+<script>
+const canvas=document.getElementById("map"),ctx=canvas.getContext("2d");
+const CELL=28; let state=null, fireMode=false;
+const $=id=>document.getElementById(id);
+
+async function post(url,data={}) {
+  const response=await fetch(url,{
+    method:"POST",
+    headers:{"Content-Type":"application/json"},
+    body:JSON.stringify(data)
+  });
+  if(!response.ok) throw new Error("Server request failed");
+  return response.json();
+}
+
+async function refresh(){
+  const response=await fetch("/api/state");
+  state=await response.json();
+  $("algorithm").value=state.algorithm;
+  draw();
+  updateStats();
+}
+
+function updateStats(){
+  $("total").textContent=state.total;
+  $("evacuated").textContent=state.evacuated;
+  $("remaining").textContent=state.remaining;
+  $("moves").textContent=state.move_count;
+
+  $("status").textContent=state.running
+    ?"Simulation running — "+state.algorithm
+    :(state.remaining===0
+      ?"All people have been evacuated!"
+      :"Paused — selected algorithm: "+state.algorithm);
+}
+
+function draw(){
+  if(!state)return;
+
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+
+  const walls=new Set(state.walls.map(p=>p.join(",")));
+  const fires=new Set(state.fire.map(p=>p.join(",")));
+  const exits=new Set(state.exits.map(p=>p.join(",")));
+
+  for(let y=0;y<state.rows;y++){
+    for(let x=0;x<state.cols;x++){
+      const key=x+","+y;
+      let color="#ffffff";
+
+      if(walls.has(key))color="#475569";
+      if(fires.has(key))color="#dc2626";
+      if(exits.has(key))color="#16a34a";
+
+      ctx.fillStyle=color;
+      ctx.fillRect(x*CELL,y*CELL,CELL,CELL);
+      ctx.strokeStyle="#cbd5e1";
+      ctx.lineWidth=1;
+      ctx.strokeRect(x*CELL,y*CELL,CELL,CELL);
+    }
+  }
+
+  for(const p of state.people){
+    if(p.active){
+      ctx.beginPath();
+      ctx.arc(p.x*CELL+CELL/2,p.y*CELL+CELL/2,9,0,Math.PI*2);
+      ctx.fillStyle="#2563eb";
+      ctx.fill();
+    }
+  }
+}
+
+$("algorithm").addEventListener("change",async e=>{
+  try{
+    state=await post("/api/algorithm",{algorithm:e.target.value});
+    draw();
+    updateStats();
+  }catch(error){
+    $("status").textContent="Could not change algorithm: "+error.message;
+  }
+});
+
+$("start").addEventListener("click",async()=>{
+  try{
+    state=await post("/api/start");
+    draw();
+    updateStats();
+  }catch(error){
+    $("status").textContent="Could not start: "+error.message;
+  }
+});
+
+$("pause").addEventListener("click",async()=>{
+  try{
+    state=await post("/api/pause");
+    draw();
+    updateStats();
+  }catch(error){
+    $("status").textContent="Could not pause: "+error.message;
+  }
+});
+
+$("reset").addEventListener("click",async()=>{
+  try{
+    state=await post("/api/reset");
+    fireMode=false;
+    $("fire").textContent="Add Fire: OFF";
+    draw();
+    updateStats();
+  }catch(error){
+    $("status").textContent="Could not reset: "+error.message;
+  }
+});
+
+$("fire").addEventListener("click",()=>{
+  fireMode=!fireMode;
+  $("fire").textContent="Add Fire: "+(fireMode?"ON":"OFF");
+  $("status").textContent=fireMode
+    ?"Fire mode ON: click an empty floor cell."
+    :"Fire mode OFF";
+});
+
+canvas.addEventListener("click",async e=>{
+  if(!fireMode)return;
+
+  const rect=canvas.getBoundingClientRect();
+  const x=Math.floor((e.clientX-rect.left)*canvas.width/rect.width/CELL);
+  const y=Math.floor((e.clientY-rect.top)*canvas.height/rect.height/CELL);
+
+  try{
+    state=await post("/api/fire",{x,y});
+    draw();
+    updateStats();
+
+    if(!state.fire_added){
+      $("status").textContent="Cannot place fire on a wall, exit or occupied cell.";
+    }
+  }catch(error){
+    $("status").textContent="Could not add fire: "+error.message;
+  }
+});
+
+// Ask the server for one simulation step every 200 milliseconds
+setInterval(async()=>{
+  if(!state || !state.running)return;
+
+  try{
+    state=await post("/api/tick");
+    draw();
+    updateStats();
+  }catch(error){
+    $("status").textContent="Simulation error: "+error.message;
+  }
+},200);
+
+refresh().catch(error=>{
+  $("status").textContent="Could not load simulation: "+error.message;
+});
+</script>
+</body>
+</html>
